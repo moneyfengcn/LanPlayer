@@ -1,0 +1,166 @@
+﻿@page "/"
+@using LanMusicPlayer.Services
+@inject MusicLibrary Library
+@inject IConfiguration Configuration
+@inject ILogger<Home> Logger
+
+<PageTitle>局域网音乐播放器</PageTitle>
+
+<main class="music-app">
+    <header class="page-header">
+        <div class="brand-mark" aria-hidden="true">♫</div>
+        <div class="brand-copy">
+            <p class="eyebrow">LAN MUSIC PLAYER</p>
+            <h1>局域网音乐播放器</h1>
+        </div>
+        <div class="header-actions">
+            <span class="track-count">@tracks.Count 首</span>
+            @if (tracks.Count > 0 && string.IsNullOrWhiteSpace(loadError))
+            {
+                <div class="playlist-toolbar" role="group" aria-label="播放模式">
+                    <button class="mode-button @(isShuffle ? "is-active" : "")"
+                            aria-pressed="@(isShuffle ? "true" : "false")"
+                            aria-label="随机播放并重新生成播放列表"
+                            title="随机播放"
+                            @onclick="ShufflePlaylist">
+                        随机
+                    </button>
+                    <button class="mode-button @(!isShuffle ? "is-active" : "")"
+                            aria-pressed="@(!isShuffle ? "true" : "false")"
+                            aria-label="顺序播放"
+                            title="顺序播放"
+                            @onclick="UseSequentialOrder">
+                        顺序
+                    </button>
+                </div>
+            }
+        </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(loadError))
+    {
+        <div class="notice" role="status">@loadError</div>
+    }
+    else if (tracks.Count == 0)
+    {
+        <div class="empty-state">
+            <div class="empty-icon" aria-hidden="true">♫</div>
+            <h2>这里还没有音乐</h2>
+            <p>将音乐文件放入服务器的音乐目录后刷新页面。</p>
+        </div>
+    }
+    else
+    {
+        <section class="playlist" aria-label="音乐播放列表">
+            @for (var index = 0; index < tracks.Count; index++)
+            {
+                var track = tracks[index];
+                var trackNumber = index + 1;
+                <button class="track-row @(currentTrack?.Id == track.Id ? "is-playing" : "")"
+                        data-track-id="@track.Id"
+                        data-stream-url="@track.StreamUrl"
+                        @onclick="() => Play(track)"
+                        aria-label="@($"播放 {track.Title}")">
+                    <span class="track-number">
+                        @if (currentTrack?.Id == track.Id)
+                        {
+                            <span class="playing-indicator" aria-hidden="true">♫</span>
+                        }
+                        else
+                        {
+                            @trackNumber.ToString("00")
+                        }
+                    </span>
+                    <span class="track-details">
+                        <span class="track-title">@track.Title</span>
+                        <span class="track-format">@track.Format</span>
+                    </span>
+                    <span class="row-play" aria-hidden="true">▶</span>
+                </button>
+            }
+        </section>
+    }
+</main>
+
+@if (tracks.Count > 0)
+{
+    <footer class="player-bar">
+        <div class="now-playing">
+            <div class="player-art" aria-hidden="true">♫</div>
+            <div class="now-playing-text">
+                <span class="now-playing-label">@(currentTrack is null ? "选择一首开始播放" : "正在播放")</span>
+                <span class="now-playing-title">@(currentTrack?.Title ?? "局域网音乐")</span>
+            </div>
+        </div>
+        <audio id="music-player" controls preload="metadata">
+            你的浏览器不支持音频播放。
+        </audio>
+        <span id="player-status" class="player-status" role="status" aria-live="polite"></span>
+    </footer>
+}
+
+@code {
+    private IReadOnlyList<MusicTrack> tracks = [];
+    private IReadOnlyList<MusicTrack> originalTracks = [];
+    private MusicTrack? currentTrack;
+    private string? loadError;
+    private bool isShuffle;
+
+    protected override void OnInitialized()
+    {
+        var musicPath = Configuration["MusicPath"] ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(musicPath) || !Directory.Exists(musicPath))
+        {
+            loadError = $"找不到音乐目录，请在 appsettings.json 中设置 MusicPath（当前值：{musicPath}）。";
+            return;
+        }
+
+        try
+        {
+            originalTracks = Library.GetTracks();
+            ShufflePlaylist();
+        }
+        catch (IOException exception)
+        {
+            Logger.LogError(exception, "Unable to read the configured music directory.");
+            loadError = "无法读取音乐目录，请检查目录是否存在以及服务器的文件夹访问权限。";
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            Logger.LogError(exception, "Access denied while reading the configured music directory.");
+            loadError = "服务器没有读取音乐目录的权限，请检查文件夹访问权限。";
+        }
+    }
+
+    private void Play(MusicTrack track)
+    {
+        currentTrack = track;
+    }
+
+    private void ShufflePlaylist()
+    {
+        var previousOrder = tracks.Select(track => track.Id).ToArray();
+        var shuffledTracks = originalTracks.ToList();
+
+        for (var index = shuffledTracks.Count - 1; index > 0; index--)
+        {
+            var swapIndex = Random.Shared.Next(index + 1);
+            (shuffledTracks[index], shuffledTracks[swapIndex]) = (shuffledTracks[swapIndex], shuffledTracks[index]);
+        }
+
+        if (shuffledTracks.Count > 1
+            && shuffledTracks.Select(track => track.Id).SequenceEqual(previousOrder))
+        {
+            (shuffledTracks[0], shuffledTracks[1]) = (shuffledTracks[1], shuffledTracks[0]);
+        }
+
+        tracks = shuffledTracks;
+        isShuffle = true;
+    }
+
+    private void UseSequentialOrder()
+    {
+        tracks = originalTracks;
+        isShuffle = false;
+    }
+}
